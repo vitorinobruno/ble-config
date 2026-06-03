@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ESP32 — Configuração BLE</title>
+
+  <!--
+    ════════════════════════════════════════════════════════════════════════
+    ESP32 BLE Provisioning — Interface Web
+    ════════════════════════════════════════════════════════════════════════
+
+    Esta página usa a Web Bluetooth API do navegador para se comunicar
+    diretamente com o ESP32 via Bluetooth Low Energy — sem app externo,
+    sem instalação, sem servidor.
+
+    COMPATIBILIDADE:
+      ✅ Chrome para Android (versão 56+)
+      ✅ Chrome para Windows/Mac/Linux (com Bluetooth)
+      ✅ Edge para Android e Desktop
+      ❌ Safari (iOS/Mac) — Apple não suporta Web Bluetooth
+      ❌ Firefox — não suporta Web Bluetooth
+
+    COMO FUNCIONA (Web Bluetooth API):
+      1. navigator.bluetooth.requestDevice() — abre o seletor de dispositivos
+         BLE nativo do sistema operacional. O usuário escolhe o ESP32.
+      2. device.gatt.connect() — estabelece conexão GATT com o dispositivo.
+      3. server.getPrimaryService(UUID) — acessa o serviço do ESP32.
+      4. service.getCharacteristic(UUID) — acessa uma característica.
+      5. characteristic.writeValue() — envia dados (SSID ou senha).
+      6. characteristic.startNotifications() — recebe updates de status.
+
+    IMPORTANTE: A Web Bluetooth API só funciona em contexto seguro (HTTPS
+    ou localhost). Para usar em um servidor HTTP comum, o Chrome bloqueia.
+    Como esta página é um arquivo local (.html), funciona sem servidor.
+  -->
+
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: Arial, sans-serif;
+      background: #0d1f2d;
+      color: #f0f4f8;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+    }
+
+    .card {
+      background: #1a3548;
+      border-radius: 16px;
+      padding: 1.75rem;
+      width: 100%;
+      max-width: 420px;
+      border: 1px solid #00b4a620;
+    }
+
+    h1 {
+      font-size: 1.3rem;
+      color: #00b4a6;
+      margin-bottom: 0.2rem;
+    }
+
+    .sub {
+      font-size: 0.82rem;
+      color: #7b98af;
+      margin-bottom: 1.5rem;
+    }
+
+    /* ── Status bar ─────────────────────────────────────────────────── */
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      background: #0d1f2d;
+      border-radius: 8px;
+      padding: 0.6rem 0.9rem;
+      margin-bottom: 1.25rem;
+      font-size: 0.85rem;
+      color: #7b98af;
+      min-height: 42px;
+    }
+
+    .status-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #7b98af;
+      flex-shrink: 0;
+      transition: background 0.3s;
+    }
+
+    .status-dot.idle    { background: #7b98af; }
+    .status-dot.scanning{ background: #fbbf24; animation: pulse 1s infinite; }
+    .status-dot.connected{background: #00b4a6; }
+    .status-dot.success { background: #22c55e; }
+    .status-dot.error   { background: #ef4444; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: 0.3; }
+    }
+
+    /* ── Passos ─────────────────────────────────────────────────────── */
+    .steps { margin-bottom: 1.25rem; }
+
+    .step {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 0.55rem 0;
+      border-bottom: 1px solid #1a354820;
+    }
+
+    .step:last-child { border-bottom: none; }
+
+    .step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #2e4a5e;
+      color: #7b98af;
+      font-size: 12px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: background 0.3s, color 0.3s;
+    }
+
+    .step-num.active { background: #00b4a6; color: #0d1f2d; }
+    .step-num.done   { background: #22c55e; color: #0d1f2d; }
+
+    .step-text {
+      font-size: 0.88rem;
+      color: #7b98af;
+      padding-top: 3px;
+      transition: color 0.3s;
+    }
+
+    .step-text.active { color: #f0f4f8; }
+    .step-text.done   { color: #22c55e; }
+
+    /* ── Formulário ─────────────────────────────────────────────────── */
+    .form-group { margin-bottom: 1rem; }
+
+    label {
+      display: block;
+      font-size: 0.82rem;
+      color: #7b98af;
+      margin-bottom: 0.3rem;
+    }
+
+    input {
+      width: 100%;
+      padding: 0.6rem 0.85rem;
+      background: #0d1f2d;
+      border: 1px solid #2e4a5e;
+      border-radius: 8px;
+      color: #f0f4f8;
+      font-size: 0.95rem;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    input:focus { border-color: #00b4a6; }
+    input:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    select {
+      width: 100%;
+      padding: 0.6rem 0.85rem;
+      background: #0d1f2d;
+      border: 1px solid #2e4a5e;
+      border-radius: 8px;
+      color: #f0f4f8;
+      font-size: 0.95rem;
+      outline: none;
+      cursor: pointer;
+      transition: border-color 0.2s;
+      appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237b98af' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 0.85rem center;
+      padding-right: 2.2rem;
+    }
+    select:focus { border-color: #00b4a6; }
+    select:disabled { opacity: 0.4; cursor: not-allowed; }
+    select option { background: #1a3548; }
+
+    .outra-rede {
+      margin-top: 0.55rem;
+      display: none;
+    }
+
+    .pass-wrap {
+      position: relative;
+    }
+    .pass-wrap input {
+      padding-right: 2.8rem;
+    }
+    .btn-olho {
+      position: absolute;
+      right: 0.75rem;
+      top: 50%;
+      transform: translateY(-50%);
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 0;
+      color: #7b98af;
+      display: flex;
+      align-items: center;
+      transition: color 0.2s;
+      width: auto;
+      margin: 0;
+    }
+    .btn-olho:hover { color: #00b4a6; }
+    .btn-olho:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* ── Botões ─────────────────────────────────────────────────────── */
+    .btn {
+      width: 100%;
+      padding: 0.7rem;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: bold;
+      cursor: pointer;
+      transition: background 0.2s, opacity 0.2s;
+      margin-top: 0.5rem;
+    }
+
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .btn-primary { background: #00b4a6; color: #0d1f2d; }
+    .btn-primary:hover:not(:disabled) { background: #00d4c4; }
+
+    .btn-secondary { background: #2e4a5e; color: #f0f4f8; margin-top: 0.4rem; }
+    .btn-secondary:hover:not(:disabled) { background: #3a5a70; }
+
+    /* ── Tela de sucesso ────────────────────────────────────────────── */
+    #tela-sucesso {
+      display: none;
+      text-align: center;
+    }
+
+    .success-icon {
+      font-size: 3rem;
+      margin-bottom: 0.75rem;
+    }
+
+    #tela-sucesso h2 {
+      color: #22c55e;
+      font-size: 1.2rem;
+      margin-bottom: 0.5rem;
+    }
+
+    #tela-sucesso p {
+      font-size: 0.88rem;
+      color: #7b98af;
+      line-height: 1.6;
+    }
+
+    /* ── Compatibilidade ────────────────────────────────────────────── */
+    .compat-warn {
+      background: #2a1500;
+      border: 1px solid #f9731640;
+      border-radius: 8px;
+      padding: 0.7rem 0.9rem;
+      font-size: 0.82rem;
+      color: #f97316;
+      margin-bottom: 1.25rem;
+      display: none;
+    }
+
+    .footer {
+      margin-top: 1rem;
+      font-size: 0.72rem;
+      color: #4a6a7f;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+<div class="card">
+
+  <!-- Aviso de incompatibilidade (visível só em browsers sem Web Bluetooth) -->
+  <div class="compat-warn" id="compat-warn">
+    ⚠ Seu navegador não suporta Web Bluetooth.<br>
+    Use o <strong>Chrome para Android</strong> ou Chrome no desktop.
+  </div>
+
+  <!-- Tela principal -->
+  <div id="tela-principal">
+    <h1>&#x1F4F6; Configuração WiFi</h1>
+    <p class="sub">ESP32 BLE Provisioning · PrgIoT · IFRN Canguaretama</p>
+
+    <!-- Barra de status -->
+    <div class="status-bar">
+      <div class="status-dot idle" id="status-dot"></div>
+      <span id="status-text">Aguardando início...</span>
+    </div>
+
+    <!-- Indicador de passos -->
+    <div class="steps">
+      <div class="step">
+        <div class="step-num" id="step1-num">1</div>
+        <div class="step-text" id="step1-text">Conectar ao dispositivo BLE</div>
+      </div>
+      <div class="step">
+        <div class="step-num" id="step2-num">2</div>
+        <div class="step-text" id="step2-text">Enviar credenciais WiFi</div>
+      </div>
+      <div class="step">
+        <div class="step-num" id="step3-num">3</div>
+        <div class="step-text" id="step3-text">Aguardar conexão do ESP32</div>
+      </div>
+    </div>
+
+    <!-- Formulário -->
+    <div class="form-group">
+      <label for="ssid-select">Rede WiFi</label>
+      <select id="ssid-select" onchange="onSelectRede(this)">
+        <option value="" disabled selected>Selecione a rede...</option>
+        <option value="wIFRN-IoT">wIFRN-IoT (laboratório)</option>
+        <option value="wIFRN-IoT-5G">wIFRN-IoT-5G (laboratório 5GHz)</option>
+        <option value="HotspotProfessor">HotspotProfessor (plano B)</option>
+        <option value="_outra">Outra rede...</option>
+      </select>
+      <div class="outra-rede" id="outra-rede-wrap">
+        <input type="text" id="ssid-custom" placeholder="Digite o nome da rede"
+               autocomplete="off" autocorrect="off" spellcheck="false">
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="pass">Senha</label>
+      <div class="pass-wrap">
+        <input type="password" id="pass" placeholder="••••••••">
+        <button class="btn-olho" id="btn-olho" type="button"
+                onclick="toggleSenha()" title="Mostrar/ocultar senha">
+          <!-- ícone olho fechado (padrão) -->
+          <svg id="icone-olho" xmlns="http://www.w3.org/2000/svg"
+               width="18" height="18" viewBox="0 0 24 24"
+               fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8
+                     a18.45 18.45 0 0 1 5.06-5.94"/>
+            <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8
+                     a18.5 18.5 0 0 1-2.16 3.19"/>
+            <line x1="1" y1="1" x2="23" y2="23"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <button class="btn btn-primary" id="btn-conectar"
+            onclick="iniciarProvisionamento()">
+      Buscar dispositivo BLE
+    </button>
+
+    <button class="btn btn-secondary" id="btn-desconectar"
+            style="display:none" onclick="desconectar()">
+      Desconectar
+    </button>
+  </div>
+
+  <!-- Tela de sucesso -->
+  <div id="tela-sucesso">
+    <div class="success-icon">&#x2705;</div>
+    <h2>WiFi configurado!</h2>
+    <p>
+      O ESP32 se conectou à rede com sucesso.<br><br>
+      Aguarde alguns segundos e verifique o<br>
+      Serial Monitor — o broker MQTT deve<br>
+      aparecer como conectado.
+    </p>
+    <button class="btn btn-secondary" style="margin-top:1.5rem"
+            onclick="reiniciar()">
+      Configurar outro dispositivo
+    </button>
+  </div>
+
+  <p class="footer">Web Bluetooth API · Chrome Android / Desktop</p>
+</div>
+
+<script>
+  // ══════════════════════════════════════════════════════════════════════════
+  // UUIDs — devem ser IDÊNTICOS aos definidos no código do ESP32
+  // ══════════════════════════════════════════════════════════════════════════
+  const UUID_SERVICE     = '12345678-1234-1234-1234-123456789abc';
+  const UUID_CHAR_SSID   = '12345678-1234-1234-1234-123456789ab1';
+  const UUID_CHAR_PASS   = '12345678-1234-1234-1234-123456789ab2';
+  const UUID_CHAR_STATUS = '12345678-1234-1234-1234-123456789ab3';
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Estado global
+  // ══════════════════════════════════════════════════════════════════════════
+  let bleDevice     = null;
+  let bleServer     = null;
+  let charSSID      = null;
+  let charPass      = null;
+  let charStatus    = null;
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Verificação de compatibilidade
+  // ══════════════════════════════════════════════════════════════════════════
+  window.addEventListener('DOMContentLoaded', () => {
+    if (!navigator.bluetooth) {
+      document.getElementById('compat-warn').style.display = 'block';
+      document.getElementById('btn-conectar').disabled = true;
+    }
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Helpers de UI
+  // ══════════════════════════════════════════════════════════════════════════
+  function setStatus(texto, tipo = 'idle') {
+    document.getElementById('status-text').textContent = texto;
+    const dot = document.getElementById('status-dot');
+    dot.className = 'status-dot ' + tipo;
+  }
+
+  function setStep(num, estado) {
+    // estado: '' | 'active' | 'done'
+    document.getElementById(`step${num}-num`).className  = 'step-num '  + estado;
+    document.getElementById(`step${num}-text`).className = 'step-text ' + estado;
+  }
+
+  function setFormDisabled(disabled) {
+    document.getElementById('ssid-select').disabled  = disabled;
+    document.getElementById('ssid-custom').disabled  = disabled;
+    document.getElementById('pass').disabled          = disabled;
+    document.getElementById('btn-olho').disabled      = disabled;
+  }
+
+  function onSelectRede(sel) {
+    const wrap = document.getElementById('outra-rede-wrap');
+    wrap.style.display = sel.value === '_outra' ? 'block' : 'none';
+    if (sel.value === '_outra') {
+      document.getElementById('ssid-custom').focus();
+    }
+  }
+
+  function toggleSenha() {
+    const input = document.getElementById('pass');
+    const icone = document.getElementById('icone-olho');
+    const visivel = input.type === 'text';
+    input.type = visivel ? 'password' : 'text';
+
+    // Troca ícone: olho aberto quando senha visível, riscado quando oculta
+    icone.innerHTML = visivel
+      ? \`<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+          <circle cx="12" cy="12" r="3"/>\`
+      : \`<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8
+                   a18.45 18.45 0 0 1 5.06-5.94"/>
+          <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8
+                   a18.5 18.5 0 0 1-2.16 3.19"/>
+          <line x1="1" y1="1" x2="23" y2="23"/>\`;
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Fluxo principal
+  // ══════════════════════════════════════════════════════════════════════════
+
+  async function iniciarProvisionamento() {
+    const selectEl = document.getElementById('ssid-select');
+    const customEl = document.getElementById('ssid-custom');
+    const ssid = selectEl.value === '_outra'
+      ? customEl.value.trim()
+      : selectEl.value;
+    const pass = document.getElementById('pass').value;
+
+    if (!ssid || selectEl.value === '' || selectEl.value === null) {
+      setStatus('Selecione ou digite o nome da rede (SSID).', 'error');
+      return;
+    }
+    if (selectEl.value === '_outra' && !ssid) {
+      setStatus('Digite o nome da rede no campo abaixo do seletor.', 'error');
+      return;
+    }
+
+    document.getElementById('btn-conectar').disabled = true;
+    setFormDisabled(true);
+    setStep(1, 'active');
+
+    try {
+      // ── Passo 1: Descoberta e conexão BLE ──────────────────────────────────
+      //
+      // requestDevice() abre o seletor nativo do sistema operacional.
+      // O filtro por UUID_SERVICE garante que só o ESP32 aparece na lista.
+      //
+      setStatus('Procurando dispositivo BLE...', 'scanning');
+
+      bleDevice = await navigator.bluetooth.requestDevice({
+        filters: [{ services: [UUID_SERVICE] }]
+      });
+
+      setStatus(`Conectando a ${bleDevice.name}...`, 'scanning');
+
+      // Detecta desconexão inesperada (ex: ESP32 reiniciou)
+      bleDevice.addEventListener('gattserverdisconnected', onDesconectado);
+
+      // Conecta ao servidor GATT do ESP32
+      bleServer = await bleDevice.gatt.connect();
+      setStatus(`Conectado a ${bleDevice.name}`, 'connected');
+      setStep(1, 'done');
+      document.getElementById('btn-desconectar').style.display = 'block';
+
+      // ── Passo 2: Acessa o serviço e as características ────────────────────
+      const service = await bleServer.getPrimaryService(UUID_SERVICE);
+
+      charSSID   = await service.getCharacteristic(UUID_CHAR_SSID);
+      charPass   = await service.getCharacteristic(UUID_CHAR_PASS);
+      charStatus = await service.getCharacteristic(UUID_CHAR_STATUS);
+
+      // Assina o notify da característica de status
+      // A função onStatusNotification será chamada automaticamente
+      // cada vez que o ESP32 enviar uma atualização
+      await charStatus.startNotifications();
+      charStatus.addEventListener('characteristicvaluechanged', onStatusNotification);
+
+      setStep(2, 'active');
+      setStatus('Enviando credenciais WiFi...', 'connected');
+
+      // ── Passo 3: Envia SSID e senha ───────────────────────────────────────
+      //
+      // writeValue() espera um ArrayBuffer ou TypedArray.
+      // TextEncoder converte a string para Uint8Array (UTF-8).
+      //
+      const encoder = new TextEncoder();
+      await charSSID.writeValue(encoder.encode(ssid));
+      await charPass.writeValue(encoder.encode(pass));
+
+      setStep(2, 'done');
+      setStep(3, 'active');
+      setStatus('Aguardando ESP32 conectar ao WiFi...', 'scanning');
+
+      // A partir daqui aguardamos o notify do ESP32 via onStatusNotification
+
+    } catch (err) {
+      // Erros comuns:
+      // - User cancelled: usuário fechou o seletor sem escolher
+      // - GATT operation failed: ESP32 fora do alcance ou reiniciando
+      console.error('[BLE]', err);
+
+      if (err.name === 'NotFoundError' || err.message.includes('cancelled')) {
+        setStatus('Busca cancelada pelo usuário.', 'idle');
+      } else {
+        setStatus(`Erro: ${err.message}`, 'error');
+      }
+
+      document.getElementById('btn-conectar').disabled = false;
+      setFormDisabled(false);
+      setStep(1, '');
+      setStep(2, '');
+      setStep(3, '');
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Callback: notificação de status do ESP32
+  // ══════════════════════════════════════════════════════════════════════════
+  function onStatusNotification(event) {
+    // O valor chega como DataView — TextDecoder converte para string
+    const valor = new TextDecoder().decode(event.target.value);
+    console.log('[BLE] Status recebido:', valor);
+
+    if (valor === 'CONNECTED') {
+      setStep(3, 'done');
+      setStatus('ESP32 conectado ao WiFi!', 'success');
+
+      // Desconecta o BLE — não é mais necessário
+      if (bleDevice && bleDevice.gatt.connected) {
+        bleDevice.gatt.disconnect();
+      }
+
+      // Exibe a tela de sucesso após um momento
+      setTimeout(() => {
+        document.getElementById('tela-principal').style.display = 'none';
+        document.getElementById('tela-sucesso').style.display = 'block';
+      }, 1200);
+
+    } else if (valor === 'CONNECTING') {
+      setStatus('ESP32 tentando conectar ao WiFi...', 'scanning');
+
+    } else if (valor.startsWith('ERROR')) {
+      const motivo = valor.split(':')[1] || 'desconhecido';
+      const msgs = {
+        'WIFI_FAIL':  'Falha no WiFi. Verifique SSID e senha.',
+        'SSID_VAZIO': 'Erro interno: SSID não foi recebido.',
+      };
+      setStatus(msgs[motivo] || `Erro: ${motivo}`, 'error');
+      setStep(3, '');
+      document.getElementById('btn-conectar').disabled = false;
+      setFormDisabled(false);
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Desconexão inesperada
+  // ══════════════════════════════════════════════════════════════════════════
+  function onDesconectado() {
+    console.log('[BLE] Dispositivo desconectado.');
+    // Só exibe erro se ainda estava aguardando (não foi sucesso)
+    const statusText = document.getElementById('status-text').textContent;
+    if (!statusText.includes('conectado ao WiFi')) {
+      setStatus('Dispositivo BLE desconectado inesperadamente.', 'error');
+      document.getElementById('btn-conectar').disabled = false;
+      setFormDisabled(false);
+      document.getElementById('btn-desconectar').style.display = 'none';
+    }
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Desconectar manualmente
+  // ══════════════════════════════════════════════════════════════════════════
+  function desconectar() {
+    if (bleDevice && bleDevice.gatt.connected) {
+      bleDevice.gatt.disconnect();
+    }
+    document.getElementById('btn-desconectar').style.display = 'none';
+    document.getElementById('btn-conectar').disabled = false;
+    setFormDisabled(false);
+    setStatus('Desconectado.', 'idle');
+    setStep(1, ''); setStep(2, ''); setStep(3, '');
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // Reiniciar para configurar outro dispositivo
+  // ══════════════════════════════════════════════════════════════════════════
+  function reiniciar() {
+    bleDevice = bleServer = charSSID = charPass = charStatus = null;
+    document.getElementById('tela-sucesso').style.display   = 'none';
+    document.getElementById('tela-principal').style.display = 'block';
+    document.getElementById('ssid-select').value = '';
+    document.getElementById('ssid-custom').value = '';
+    document.getElementById('outra-rede-wrap').style.display = 'none';
+    document.getElementById('pass').value = '';
+    document.getElementById('pass').type  = 'password';
+    // Restaura ícone do olho para fechado
+    document.getElementById('icone-olho').innerHTML =
+      \`<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8
+                 a18.45 18.45 0 0 1 5.06-5.94"/>
+        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8
+                 a18.5 18.5 0 0 1-2.16 3.19"/>
+        <line x1="1" y1="1" x2="23" y2="23"/>\`;
+    document.getElementById('btn-conectar').disabled = false;
+    document.getElementById('btn-desconectar').style.display = 'none';
+    setFormDisabled(false);
+    setStatus('Aguardando início...', 'idle');
+    setStep(1, ''); setStep(2, ''); setStep(3, '');
+  }
+</script>
+</body>
+</html>
